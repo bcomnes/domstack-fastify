@@ -8,6 +8,7 @@
   },
   "exclude": [
     "**/*.test.js",
+    "test/**",
     "node_modules",
     "coverage",
     ".github"

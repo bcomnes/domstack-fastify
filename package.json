@@ -1,15 +1,54 @@
 {
   "name": "domstack-fastify",
-  "description": "WIP - nothing to see here",
+  "description": "Fastify plugin for the domstack page/layout/variable-cascade system with server-side rendering and request context",
   "version": "0.0.0",
   "author": "Bret Comnes <bcomnes@gmail.com> (https://bret.io)",
   "bugs": {
     "url": "https://github.com/bcomnes/domstack-fastify/issues"
   },
-  "dependencies": {},
+  "peerDependencies": {
+    "@fastify/static": ">=6",
+    "fastify": ">=5"
+  },
+  "peerDependenciesMeta": {
+    "@fastify/static": {
+      "optional": true
+    }
+  },
+  "dependencies": {
+    "async-folder-walker": "^3.0.5",
+    "chokidar": "^4.0.0",
+    "cpx2": "^8.0.0",
+    "esbuild": "^0.27.1",
+    "fastify-plugin": "^5.0.0",
+    "handlebars": "^4.7.8",
+    "htm": "^3.1.1",
+    "js-yaml": "^4.1.0",
+    "markdown-it": "^14.1.0",
+    "markdown-it-abbr": "^2.0.0",
+    "markdown-it-anchor": "^9.0.1",
+    "markdown-it-attrs": "^4.1.6",
+    "markdown-it-deflist": "^3.0.0",
+    "markdown-it-emoji": "^3.0.0",
+    "markdown-it-footnote": "^4.0.0",
+    "markdown-it-highlightjs": "^4.1.0",
+    "markdown-it-ins": "^4.0.0",
+    "markdown-it-mark": "^4.0.0",
+    "markdown-it-sub": "^2.0.0",
+    "markdown-it-sup": "^2.0.0",
+    "markdown-it-table-of-contents": "^1.1.0",
+    "markdown-it-task-lists": "^2.1.1",
+    "p-map": "^7.0.2",
+    "preact": "^10.26.6",
+    "preact-render-to-string": "^6.5.13",
+    "pretty": "^2.0.0"
+  },
   "devDependencies": {
     "@voxpelli/tsconfig": "^16.1.0",
     "@types/node": "^25.0.0",
+    "@types/js-yaml": "^4.0.9",
+    "@types/markdown-it": "^14.1.1",
+    "fastify": "^5.0.0",
     "neostandard": "^0.12.0",
     "npm-run-all2": "^8.0.1",
     "auto-changelog": "^2.0.0",
@@ -38,7 +77,7 @@
     "test": "run-s test:*",
     "test:lint": "eslint",
     "test:tsc": "tsc",
-    "test:node-test": "c8 node --test --test-reporter spec",
+    "test:node-test": "c8 node --test 'index.test.js' --test-reporter spec --test-concurrency=1",
     "version": "run-s version:*",
     "version:changelog": "auto-changelog -p --template keepachangelog auto-changelog --breaking-pattern 'BREAKING CHANGE:'",
     "version:git": "git add CHANGELOG.md",
