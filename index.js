@@ -12,6 +12,7 @@
 
 /**
  * @import { FastifyPluginAsync, FastifyRequest } from 'fastify'
+ * @import { BuildContext } from 'esbuild'
  * @import { SiteData } from './lib/identify-pages.js'
  * @import { RequestData } from './lib/build-pages/index.js'
  */
@@ -24,6 +25,7 @@ import fp from 'fastify-plugin'
 import chokidar from 'chokidar'
 import {
   identifyPages,
+  jsRoutePageNames,
   layoutSuffixs,
   layoutStyleSuffix,
   templateSuffixs,
@@ -213,7 +215,7 @@ async function domstackFastifyPlugin (fastify, opts) {
   fastify.log.info(`[domstack] Discovered ${siteData.pages.length} pages, ${Object.keys(siteData.layouts).length} layouts, ${siteData.templates.length} templates`)
 
   // ── 2. esbuild ──────────────────────────────────────────────────────────
-  /** @type {import('esbuild').BuildContext | null} */
+  /** @type {BuildContext | null} */
   let esbuildContext = null
 
   const hasClientBundles = () =>
@@ -292,9 +294,11 @@ async function domstackFastifyPlugin (fastify, opts) {
   }
 
   // ── 5. Register routes ───────────────────────────────────────────────────
-  // Static pages are served directly from dest/ — skip route registration for them.
+  // Only page.route.js (type === 'route') and loose markdown pages get Fastify routes.
+  // All other pages (page.js, directory-index MD/HTML) are pre-rendered static files.
   for (const pageInfo of siteData.pages) {
-    if (staticPageFilepaths.has(pageInfo.pageFile.filepath)) {
+    // Static pages: served from dest/ by @fastify/static, no route needed.
+    if (pageInfo.type !== 'route' && !(pageInfo.type === 'md' && pageInfo.outputName !== 'index.html')) {
       fastify.log.info(`[domstack] Static: ${pageInfo.pageFile.relname} → ${pageInfo.outputRelname}`)
       continue
     }
@@ -303,14 +307,32 @@ async function domstackFastifyPlugin (fastify, opts) {
     fastify.log.info(`[domstack] Route: GET ${route} → ${pageInfo.pageFile.relname}`)
 
     // Use the page file's absolute filepath as the unique identifier sent to the render worker.
-    // pageInfo.path alone is not unique — multiple pages (e.g. page.js + notes.md) can share a path.
+    // pageInfo.path alone is not unique — multiple pages (e.g. page.route.js + notes.md) can share a path.
     const pageFilepath = pageInfo.pageFile.filepath
 
-    fastify.get(route, async (request, reply) => {
+    // Read optional `schema` and `routeOptions` exports from route page files.
+    /** @type {Record<string, any>} */
+    let baseOptions = {}
+    if (pageInfo.type === 'route') {
+      const pageModule = await import(pageFilepath)
+      if (pageModule.schema && typeof pageModule.schema === 'object') {
+        baseOptions.schema = pageModule.schema
+      }
+      if (typeof pageModule.routeOptions === 'function') {
+        baseOptions = (await pageModule.routeOptions(baseOptions)) ?? baseOptions
+      }
+    }
+
+    const handler = async (/** @type {FastifyRequest} */ request, /** @type {any} */ reply) => {
       const requestData = serializeRequest(request)
       const html = await renderWorker.render(pageFilepath, requestData)
       return reply.type('text/html').send(html)
-    })
+    }
+    if (Object.keys(baseOptions).length > 0) {
+      fastify.get(route, baseOptions, handler)
+    } else {
+      fastify.get(route, handler)
+    }
   }
 
   // ── 6. Watch mode ────────────────────────────────────────────────────────
@@ -456,11 +478,12 @@ async function domstackFastifyPlugin (fastify, opts) {
         return templateOnlyRebuild()
       }
 
-      // global.data.*, page files, layout files, markdown-it settings → page rebuild (worker respawn + templates)
+      // global.data.*, page files, route page files, layout files, markdown-it settings → page rebuild (worker respawn + templates)
       if (
         globalDataNames.some(n => base === n) ||
         markdownItSettingsNames.some(n => base === n) ||
         layoutSuffixs.some(s => base.endsWith(s)) ||
+        jsRoutePageNames.some(n => base === n) ||
         !esbuildEntryPoints.has(changedPath) // any non-esbuild src file
       ) {
         fastify.log.info(`[domstack] "${base}" changed → page rebuild`)
@@ -522,5 +545,5 @@ async function domstackFastifyPlugin (fastify, opts) {
 
 export default fp(domstackFastifyPlugin, {
   fastify: '>=4',
-  name: 'domstack-fastify',
+  name: '@domstack/fastify',
 })

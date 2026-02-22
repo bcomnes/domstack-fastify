@@ -1,4 +1,3 @@
-export const dynamic = false
 export const vars = { title: 'Static Page' }
 
 export default async function () {

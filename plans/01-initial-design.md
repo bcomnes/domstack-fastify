@@ -49,10 +49,10 @@ Internally the plugin:
 
 ## Page Function API (Option B — implemented)
 
-The page function receives the standard domstack params **plus** optional `request` and `reply`:
+`page.route.js` files are dynamic server-rendered pages. The default export receives the standard domstack params **plus** `request` and `reply`:
 
 ```js
-// src/bookmarks/page.js
+// src/bookmarks/page.route.js
 
 export const vars = { title: 'Bookmarks', layout: 'root' }
 
@@ -68,7 +68,7 @@ export default async function ({ vars, scripts, styles, page, pages, request, re
 }
 ```
 
-When `request`/`reply` are not used (pure static page), the page works identically to plain domstack — same function shape, just unused params.
+`page.js` files are always static — pre-rendered at startup, written to `dest/`, and served as static files. They never receive `request`/`reply`.
 
 The layout function signature is **unchanged** — layouts never receive request/reply, they just get `{ vars, scripts, styles, children, page, pages, workers }`. This keeps layouts reusable and context-free.
 
@@ -76,19 +76,19 @@ The layout function signature is **unchanged** — layouts never receive request
 
 ## Route Registration
 
-Directory structure maps to routes exactly like domstack maps to filesystem output:
+Dynamic server-rendered pages use the `page.route.js` filename (following domstack's two-segment naming convention: `page.vars.js`, `*.layout.js`, `*.template.js`, etc.). Static `page.js` files are pre-rendered at startup and served as static files — they never become Fastify routes.
 
 ```
 src/
-  page.js              → GET /
+  page.route.js        → GET /           (dynamic, request context available)
   about/
-    page.js            → GET /about
+    page.js            → pre-rendered static /about/index.html
   bookmarks/
-    page.js            → GET /bookmarks
+    page.route.js      → GET /bookmarks  (dynamic, can read request.user etc.)
   blog/
-    page.js            → GET /blog
+    page.js            → pre-rendered static /blog/index.html
     _id/               → GET /blog/:id   (fastify-autoload convention)
-      page.js
+      page.route.js
 ```
 
 Route param directories use the `_name` convention (same as fastify-autoload with `routeParams: true`), where `_id` becomes `:id`.
@@ -115,9 +115,9 @@ No request-time vars are injected into the cascade — that's what `request`/`re
 
 ## Static Pages
 
-All pages currently go through the Fastify route handler on every request — simple and correct. Pages that don't use `request`/`reply` are functionally identical to domstack pages (they just ignore those params).
+`page.js` (and `page.md`, `page.html`) files are always pre-rendered at startup, written to `dest/`, and served as static files via `@fastify/static`. No Fastify route is registered for them.
 
-Future optimization: detect at startup if a page's default export never reads `request`/`reply` (or provide an explicit `export const dynamic = false` hint), and pre-render + cache those pages at startup, then serve from `@fastify/static`.
+`page.route.js` files always become Fastify GET routes and are rendered on every request with full `request`/`reply` context.
 
 ---
 
@@ -181,13 +181,15 @@ Static non-JS/CSS assets (images, fonts, etc.) are copied to `dest/` as-is via `
 
 ### Phase 4 — Static page pre-rendering ✅ DONE
 
-- `export const dynamic = false` on a JS page → pre-rendered at startup, written to `dest/`, no Fastify route registered
+- `page.js` (type `'js'`) → always pre-rendered at startup, written to `dest/`, no Fastify route registered
+- `page.route.js` (type `'route'`) → always a Fastify GET route, rendered per-request with `request`/`reply`
 - Directory-index MD and HTML pages (`outputName === 'index.html'`) always pre-rendered (no request context available)
 - Loose markdown pages (`notes.md` → `/notes` route) keep their Fastify route for clean URLs
 - `buildStaticPages(dest, pages)` in `lib/build-pages/index.js` — runs in main thread alongside templates
 - `initPages()` called once for both static pages and templates (consolidated from separate calls)
 - Watch mode: `rebuildMainThread()` helper re-renders static pages + templates together on all rebuild types
-- Test: `static-page/page.js` fixture with `dynamic = false`, verified written to `dest/static-page/index.html`
+- `isStaticPage()` is now sync — type-based check, no `import()` needed
+- `export const dynamic = false` removed — filename is the signal
 
 ### Phase 5 — @fastify/static decoupled ✅ DONE
 
@@ -195,7 +197,40 @@ Static non-JS/CSS assets (images, fonts, etc.) are copied to `dest/` as-is via `
 - Moved from `dependencies` to `peerDependencies` (optional, `>=6`)
 - Updated README usage example
 
-### Phase 6 — Autoload-style hooks (future)
+### Phase 6 — Bugfixes, type safety, and test coverage ✅ DONE
+
+**Bugfixes:**
+- `index.js` `handleAddUnlink`: was calling undefined `rebuildTemplates()` — fixed to use `rebuildMainThread()` and `templateOnlyRebuild()`
+- `template-builder.js`: ESM import cache was not busted on watch rebuilds; fixed with `?t=${Date.now()}` cache-busting query (same technique as the worker thread, but for the main-thread template path)
+
+**TypeScript / JSDoc type fixes (10 files):**
+- `lib/identify-pages.js` — Added exported `@typedef SiteData` (return type of `identifyPages`) + `@returns` annotation
+- `lib/build-static/index.js` — Replaced invalid `../builder.js` imports with inline `@typedef`s
+- `lib/helpers/ensure-dest.js` — Fixed `SiteData` import to `../identify-pages.js`
+- `lib/defaults/default.root.layout.js` — Fixed `LayoutFunction` import from `../../index.js` → `../build-pages/page-data.js`
+- `lib/build-pages/render-worker.js` — Typed `port` variable after null guard; cast `request` and `errors[0]` where needed
+- `lib/build-pages/page-data.js` — Cast `pages` arg to `any` to avoid dual-module-hazard when `.d.ts` files co-exist; `@ts-ignore` on `children` arg
+- `lib/build-pages/index.js` — Added `globalVars: {}` to early error return to satisfy `InitPagesResult` typedef
+- `lib/build-pages/page-builders/template-builder.js` — Removed spurious `params.src` from JSDoc
+- `lib/build-esbuild/index.js` — Typed `opts` properly; fixed `opts ?? null` passthrough; `@ts-ignore` for `markdown-it-footnote`
+- `index.js` — Typed `segment`, `changedPath` (×2), and watcher error handler; fixed watcher error handler to handle `unknown` type
+- `index.test.js` — Wrapped `res.headers['content-type']` in `String()` to handle `string | string[] | undefined`
+- Test fixtures — Added `/** @type {any} */` to destructured params
+
+**tsconfig fixes:**
+- `tsconfig.json` — Added `"**/*.d.ts"` to `exclude` to prevent the dual-module-hazard when generated declarations co-exist with source
+- `declaration.tsconfig.json` — Added `"test/**"` to `exclude` to prevent declaration files from being generated inside test fixtures
+
+**Package improvements:**
+- `package.json` description updated from "WIP - nothing to see here"
+- Added `fastify` as a peer dependency (`>=5`)
+
+**New tests (3 added, total now 10):**
+- Route params: `blog/_id/page.js` fixture → `/blog/:id` route; verifies `request.params.id` is populated correctly
+- Watch mode: `global.vars.js` change → full rebuild; verifies updated site vars appear in response
+- Watch mode: `*.template.js` change → template rebuild; verifies updated template output is written to `dest/`
+
+### Phase 7 — Autoload-style hooks (future)
 
 - `.autohooks.js` files in the page directory tree
 - Scope Fastify hooks (auth, rate limiting, etc.) to route subtrees
@@ -233,7 +268,7 @@ Static non-JS/CSS assets (images, fonts, etc.) are copied to `dest/` as-is via `
 
 ---
 
-## Gap Analysis vs @domstack/static (as of Phase 4/5 completion)
+## Gap Analysis vs @domstack/static (as of Phase 6 completion)
 
 ### Implemented (full parity + server additions)
 
@@ -256,7 +291,8 @@ Static non-JS/CSS assets (images, fonts, etc.) are copied to `dest/` as-is via `
 | ESM cache busting via worker thread respawn | Core of the watch mode strategy |
 | Templates (`*.template.js`) | Run at startup, write to `dest/`, re-run on watch |
 | Route prefix option | `prefix` option prepended to all page routes |
-| Static page pre-rendering (`dynamic = false`) | Pre-rendered at startup, written to `dest/` |
+| Static page pre-rendering (`page.js`) | Pre-rendered at startup, written to `dest/` |
+| Dynamic route pages (`page.route.js`) | Registered as Fastify GET routes, rendered per-request |
 | `request` / `reply` context in page functions | New — primary addition over domstack |
 | `@fastify/static` decoupled | Callers register it themselves; plugin is a peer dep |
 
@@ -266,6 +302,185 @@ Static non-JS/CSS assets (images, fonts, etc.) are copied to `dest/` as-is via `
 |---|---|---|
 | **Autoload-style hooks** | Low | `.autohooks.js` for scoping Fastify hooks to route subtrees |
 | **`build-copy` (`opts.copy`)** | Low | domstack supports copying additional directories; less relevant for server use case |
+
+---
+
+## Phase 8 — Integration into breadcrum.net ✅ DONE
+
+The plugin is feature-complete and tested. Integrated into `breadcrum.net` as a real-world consumer.
+
+**Integration checklist:**
+1. ✅ Added `@domstack/fastify` as a `file:` dependency in `breadcrum.net/packages/web/package.json`
+2. ✅ Removed `build:domstack`, `watch:domstack`, `domstack-watch` scripts; `build` now just runs `clean`
+3. ✅ Registered the plugin in `plugins/domstack.js` with `src: client/`, `dest: public/`, `watch: ENV !== 'production'`
+4. ✅ `@fastify/static` already registered separately in `plugins/static.js` — no change needed
+5. ✅ No pages needed porting — all 37 page.js files are sync client-side component wrappers and will be pre-rendered as static pages; dynamic pages use `page.route.js`
+6. ✅ All pages render correctly — `page.js` files pre-rendered as static; `tsc` and `eslint` both pass clean. Dynamic `page.route.js` pages are future work.
+7. ✅ `public/` is already in root `.gitignore` — no pre-built assets in the repo
+
+**Key compatibility finding:** All `@domstack/static` page/layout conventions (file names, variable cascade, `browser` export, `esbuild.settings.js`) are 100% compatible with `domstack-fastify` — existing `page.js` files are pre-rendered as static files with no changes needed. Growth path: add a `page.route.js` alongside any `page.js` when a page needs server-side request context, and import `RoutePageFunction` from `domstack-fastify` for types.
+
+## Phase 9 — Dynamic request context tests with json-schema-to-ts ✅ DONE
+
+Add test cases that verify dynamic values (query params, route params, headers) flow correctly into page functions, with schema validation using `json-schema-to-ts` so the test request data is typed end-to-end.
+
+**Approach:**
+- Add `json-schema-to-ts` to devDependencies in domstack-fastify
+- Add new fixtures under `test/fixtures/basic/src/` that read from `request.query`, `request.params`, and `request.headers`
+- Write 3 new tests:
+  1. **Query string** — page reads `request.query.name`, test injects `?name=Alice`, schema validates query with `json-schema-to-ts`, rendered HTML contains `Alice`
+  2. **Route params with schema** — extends the existing `_id` param test; schema validates `:id` param shape, test asserts the value renders
+  3. **Request headers** — page reads a custom request header, rendered HTML reflects its value
+
+**Key insight:** `domstack-fastify` registers Fastify routes internally. The `json-schema-to-ts` typing applies to the test's `fastify.inject()` call — the schemas live in the fixture page files (exported as a named `schema` export picked up by the plugin) or are validated in the test via a typed inject helper. This validates the full pipeline: typed request → serialized `RequestData` → worker thread → page function → HTML output.
+
+## Phase 10 — Per-page Fastify route options ✅ DONE
+
+### Goal
+
+Allow page files to export a named export (`routeOptions`) that customizes the Fastify route options object for that specific page. This is analogous to how `esbuild.settings.js` lets you customize esbuild config globally — but scoped to a single page's route registration.
+
+### Use cases
+
+- Add `config` values visible to Fastify hooks (e.g. `{ config: { auth: false } }`)
+- Apply route `constraints` (e.g. restrict a page to a specific host or version)
+- Attach `onSend` / `preSerialization` / `preHandler` hooks to one page's route
+- Customize `logLevel` or `exposeHeadRoute` for a single route
+- Override `errorHandler` for a specific page
+
+### Convention — where the export lives
+
+The `routeOptions` export lives in `page.route.js`. It should be there because:
+1. `schema` is already exported from `page.route.js` — these are both route-registration-time concerns
+2. `page.vars.js` is a static-vars file; mixing runtime Fastify config there would be surprising
+3. Keeps everything route-related in one place
+
+### Shape of the export
+
+A **function** that receives the currently-built route options and returns the merged/modified options — same pattern as `esbuild.settings.js`:
+
+```js
+// src/admin/page.route.js
+
+/** @param {import('fastify').RouteShorthandOptions} options */
+export function routeOptions(options) {
+  return {
+    ...options,
+    config: { auth: true, role: 'admin' },
+    constraints: { host: 'admin.example.com' },
+  }
+}
+```
+
+Why a function and not a plain object?
+- Lets the page see what domstack already put on the route options (the `schema` export, for instance) before extending it
+- Follows the established `esbuild.settings.js` pattern: `(settings) => settings`
+- Avoids deep-merge ambiguity — the page function decides exactly what to return
+- Can be async if needed
+
+### What `options` contains when the function is called
+
+The plugin builds a base route options object before calling `routeOptions()`:
+
+```js
+{
+  schema: routeSchema,  // from the `schema` export (if any)
+}
+```
+
+The `routeOptions` function receives this and can extend, override, or replace any field. The return value is spread into `fastify.get(route, returnValue, handler)`.
+
+### What can be customized
+
+All standard Fastify route option fields are available, with the exception of:
+- `url` — always set by domstack from the directory structure
+- `method` — always `GET` (domstack pages are read-only)
+- `handler` — always the domstack render handler
+
+Everything else in [`RouteOptions`](https://fastify.dev/docs/latest/Reference/Routes/#routes-options) is fair game: `schema`, `config`, `constraints`, `onRequest`, `preHandler`, `onSend`, `preSerialization`, `logLevel`, `exposeHeadRoute`, `errorHandler`, etc.
+
+Note: if `routeOptions` is exported alongside `schema`, the `schema` from `routeOptions`'s return value wins (the base object already has it, so the page can override it, extend it, or keep it as-is).
+
+### Implementation plan
+
+**1. Read `routeOptions` export in `index.js` route registration loop (already imports the page module for `schema`)** ✅ DONE
+
+```js
+// In the route registration loop in index.js:
+
+let baseOptions = {}
+if (pageInfo.type === 'route') {
+  const pageModule = await import(pageFilepath)
+
+  if (pageModule.schema && typeof pageModule.schema === 'object') {
+    baseOptions.schema = pageModule.schema
+  }
+
+  if (typeof pageModule.routeOptions === 'function') {
+    baseOptions = await pageModule.routeOptions(baseOptions) ?? baseOptions
+  }
+}
+```
+
+**2. Pass the merged options object to `fastify.get()`** ✅ DONE
+
+```js
+if (Object.keys(baseOptions).length > 0) {
+  fastify.get(route, baseOptions, handler)
+} else {
+  fastify.get(route, handler)
+}
+```
+
+This replaces the current `if (routeSchema) / else` branch with a single unified path.
+
+**3. TypeScript/JSDoc types** ✅ DONE
+
+Exported `RouteOptionsHook` from `index.d.ts` using `RouteShorthandOptions` (the correct Fastify type for route options passed to `fastify.get()`):
+
+```ts
+export type RouteOptionsHook = (options: import("fastify").RouteShorthandOptions) => import("fastify").RouteShorthandOptions | Promise<import("fastify").RouteShorthandOptions>
+```
+
+**4. Watch mode — no changes needed** ✅ DONE (no changes required)
+
+`routeOptions` is read at startup during route registration. Routes are not re-registered on file changes (only the render worker respawns). This is consistent with how `schema` works today — if you change `schema` or `routeOptions` in a page file, you need to restart the server. This is acceptable: route-level Fastify config is startup-time config, not request-time config.
+
+If future demand exists for hot-reloading route options, it would require de-registering and re-registering routes on rebuild — a more complex change tracked separately.
+
+**5. Tests** ✅ DONE
+
+Added two new tests (16 total, all passing):
+
+- **`src/config-page/page.route.js`** — exports `routeOptions` with an `onSend` hook that adds `x-domstack-test: route-options-work` header.
+  Test: inject GET `/config-page`, assert `res.headers['x-domstack-test'] === 'route-options-work'`.
+
+- **Schema + baseOptions path coverage** — uses existing `greet/page.route.js` (which has `schema` but no `routeOptions`). Verifies the unified `baseOptions` path works for schema-only pages: valid query renders, missing required field returns 400.
+
+**6. Documentation update** ✅ DONE
+
+Added "Per-page route options" section to `README.md` with examples for `config`, `constraints`, and `onSend` hook patterns.
+
+### File changes
+
+| File | Change |
+|---|---|
+| `index.js` | ✅ Replace `routeSchema` logic with `baseOptions`; call `routeOptions(baseOptions)` if exported |
+| `index.d.ts` | ✅ Export `RouteOptionsHook` type |
+| `test/fixtures/basic/src/config-page/page.route.js` | ✅ New fixture with `routeOptions` (onSend hook) |
+| `index.test.js` | ✅ 2 new tests (16 total, all passing) |
+| `README.md` | ✅ Document `routeOptions` convention |
+
+---
+
+## Next: Real-world server-rendered pages
+
+With the integration complete and all static pages working, the next iteration is to actually use the server-side capability — converting one or more pages to render with real request context (auth, DB data) instead of shipping empty shells that fetch client-side.
+
+**Candidates:**
+- `bookmarks/page.route.js` — new file alongside existing `page.js`; SSRs the bookmark list with DB data from `request`
+- `episodes/page.route.js` — same pattern
+- Any new dynamic pages use `page.route.js` from day one and import `RoutePageFunction` from `domstack-fastify`
 
 ---
 
@@ -282,3 +497,5 @@ Static non-JS/CSS assets (images, fonts, etc.) are copied to `dest/` as-is via `
 5. **Template rendering** — Option (a) chosen: run at startup, write to `dest/`, served by `@fastify/static`.
 
 6. **`@fastify/static` decoupling** — Removed from plugin. Callers register it themselves. Moved to optional `peerDependencies`.
+
+7. **Dynamic page filename convention** — `page.route.js` is the dedicated filename for dynamic server-rendered Fastify routes. Follows the established two-segment naming convention (`page.vars.js`, `*.layout.js`, `*.template.js`). `page.js` is always static — pre-rendered at startup. Replaces the earlier `export const dynamic = false` opt-out mechanism. `isStaticPage()` is now a sync type-check, no runtime `import()` needed.

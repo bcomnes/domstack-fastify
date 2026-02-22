@@ -1,0 +1,16 @@
+export const vars = { title: 'Config Page' }
+
+/** @param {import('fastify').RouteShorthandOptions} options */
+export function routeOptions (options) {
+  return {
+    ...options,
+    onSend (req, reply, payload, done) {
+      reply.header('x-domstack-test', 'route-options-work')
+      done(null, payload)
+    },
+  }
+}
+
+export default function () {
+  return '<h1>Config Page</h1>'
+}
