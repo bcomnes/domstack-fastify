@@ -4,7 +4,7 @@ export const vars = { title: 'Config Page' }
 export function routeOptions (options) {
   return {
     ...options,
-    onSend (req, reply, payload, done) {
+    onSend (/** @type {any} */ _req, /** @type {any} */ reply, /** @type {any} */ payload, /** @type {any} */ done) {
       reply.header('x-domstack-test', 'route-options-work')
       done(null, payload)
     },

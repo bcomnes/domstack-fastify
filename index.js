@@ -316,7 +316,7 @@ async function domstackFastifyPlugin (fastify, opts) {
     if (pageInfo.type === 'route') {
       const pageModule = await import(pageFilepath)
       if (pageModule.schema && typeof pageModule.schema === 'object') {
-        baseOptions.schema = pageModule.schema
+        baseOptions['schema'] = pageModule.schema
       }
       if (typeof pageModule.routeOptions === 'function') {
         baseOptions = (await pageModule.routeOptions(baseOptions)) ?? baseOptions
