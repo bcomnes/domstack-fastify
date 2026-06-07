@@ -17,12 +17,12 @@ This is intentionally **not** an htmx integration. The plugin should not know ab
 
 ## Current State
 
-Implemented today:
+Implemented before this plan:
 - `page.route.js` becomes a Fastify `GET` route.
 - `page.js`, directory-index markdown, and directory-index HTML are pre-rendered static pages.
 - Loose markdown pages get clean GET routes.
 - `schema` and `routeOptions(options)` exports are read from `page.route.js`.
-- Dynamic GET rendering currently uses a worker thread for ESM cache isolation.
+- Dynamic GET rendering used a worker thread for ESM cache isolation.
 
 The gap:
 - Only `GET` page routes are discovered.
@@ -30,7 +30,7 @@ The gap:
 - Server-side form actions still need to live in manually registered Fastify routes.
 - There is no generic helper for "render the same page again with errors" after a failed mutation.
 - There is no generic partial/inner rendering API exposed to route handlers.
-- Dynamic rendering should move into the Fastify process so pages, loaders, and actions can all use live Fastify request/reply/decorators under normal Fastify restart-on-change development.
+- Dynamic rendering needed to move into the Fastify process so pages, loaders, and actions could all use live Fastify request/reply/decorators under normal Fastify restart-on-change development.
 
 ## Core Design Principle
 
@@ -553,27 +553,26 @@ Autohook behavior should intentionally mirror `@fastify/autoload`:
 
 ## Flash Messages
 
-Add optional, framework-neutral flash helpers as a later phase.
+Flash-message storage is app-owned. `@domstack/fastify` supports the normal redirect-after-post workflow by exposing live Fastify `request`/`reply` objects, redirects, and loaders; applications can implement flash behavior with Fastify plugins, decorators, sessions, or cookies.
 
-Requirements:
-- Do not require a cookie plugin by default.
-- If `@fastify/cookie` is present and configured, expose helpers for signed cookie-backed flash messages.
-- Keep the API generic:
+Example app-owned helper:
 
 ```js
-await ctx.flash('Bookmark saved.')
+ctx.request.server.flash.set(ctx.reply, 'Bookmark saved.')
 return ctx.seeOther('/bookmarks/')
 ```
 
-Then pages or loaders can read consumed flash messages through the live request object or an app-defined helper:
+Pages or loaders can consume flash messages through the same app-defined helper:
 
 ```js
-export async function load ({ request }) {
+export async function load ({ request, reply }) {
   return {
-    flash: await request.consumeFlash?.(),
+    flash: request.server.flash.consume(request, reply),
   }
 }
 ```
+
+The README and tests include a signed-cookie example using `@fastify/cookie`. No core `ctx.flash()` API is planned for this delivery slice.
 
 ## Static Domstack Parity
 
@@ -629,7 +628,7 @@ Server-rendered apps need predictable production behavior.
 Add a build API or CLI path that can run without starting a Fastify server:
 
 ```js
-import { buildDomstackFastify } from '@domstack/fastify/build'
+import { buildDomstackFastify } from '@domstack/fastify/build.js'
 
 await buildDomstackFastify({
   src: 'src',
@@ -730,15 +729,15 @@ Status values:
 
 | Phase | Status | PR / Branch | Notes |
 |---|---|---|---|
-| Prerequisite — Upstream Fragtml Alignment | Planned | TBD | Align with `@domstack/static` v12 direction before app-route API work. |
-| Phase 11 — Method Route Discovery | Planned | TBD | Includes method routes, route mapping, scoped autohooks, and formbody integration tests. |
-| Phase 12 — Main-Thread Route Context | Planned | TBD | Adds route context, response helpers, and schema-aware types. |
-| Phase 13 — Main-Thread Page Rendering | Planned | TBD | Removes worker boundary for dynamic Fastify rendering. |
-| Phase 14 — Render Helpers | Planned | TBD | Adds page, inner, and named partial rendering helpers. |
-| Phase 15 — Loader Pattern | Planned | TBD | Shares page data loading between GET and action responses. |
-| Phase 16 — Validation and Form Utilities | Planned | TBD | Handles schema validation HTML responses and form error helpers. |
-| Phase 17 — Optional Flash Helpers | Planned | TBD | Later phase; depends on cookie helper design. |
-| Phase 18 — Build API | Planned | TBD | Separates production build from server startup. |
+| Prerequisite — Upstream Fragtml Alignment | Complete | local | Implemented 2026-06-07. |
+| Phase 11 — Method Route Discovery | Complete | local | Includes method routes, route mapping, scoped autohooks, ignored subtrees, and formbody integration tests. |
+| Phase 12 — Main-Thread Route Context | Complete | local | Adds route context, response helpers, and schema-aware types. |
+| Phase 13 — Main-Thread Page Rendering | Complete | local | Dynamic Fastify rendering now uses initialized in-process `PageData`. |
+| Phase 14 — Render Helpers | Complete | local | Adds page, inner, and named partial rendering helpers. |
+| Phase 15 — Loader Pattern | Complete | local | Shares page data loading between GET and action responses. |
+| Phase 16 — Validation and Form Utilities | Complete | local | Handles schema validation HTML responses and form error helpers. |
+| Phase 17 — App-Owned Flash Example | Complete | local | App-owned `@fastify/cookie` flash pattern is documented and tested; no core flash API is planned. |
+| Phase 18 — Build API | Complete | local | Separates production build from server startup. |
 
 When updating progress, keep the detailed task lists below as the acceptance checklist. Do not mark a phase `Complete` until its exit criteria, tests, and relevant docs are done.
 
@@ -747,11 +746,11 @@ When updating progress, keep the detailed task lists below as the acceptance che
 Goal: align the Fastify package with domstack v12 server-side rendering defaults before expanding the app-route API.
 
 Tracking:
-- Status: Planned
-- PR / Branch: TBD
-- Started: TBD
-- Completed: TBD
-- Notes: None yet.
+- Status: Complete
+- PR / Branch: local
+- Started: 2026-06-07
+- Completed: 2026-06-07
+- Notes: Default layout now uses `fragtml`; server-side Preact/HTM dependencies and default Preact JSX esbuild settings were removed. Caller-owned JSX runtime configuration is covered by tests and docs.
 
 Tasks:
 - Convert `lib/defaults/default.root.layout.js` to `fragtml`.
@@ -770,11 +769,11 @@ Exit criteria:
 Goal: discover and register method route files.
 
 Tracking:
-- Status: Planned
-- PR / Branch: TBD
-- Started: TBD
-- Completed: TBD
-- Notes: None yet.
+- Status: Complete
+- PR / Branch: local
+- Started: 2026-06-07
+- Completed: 2026-06-07
+- Notes: Added `identifyRoutes()`, method route filenames, route param mapping, `dirNameRoutePrefix`, duplicate detection, scoped autohooks, ignored-subtree behavior, and method/form tests.
 
 Tasks:
 - Add a parallel `identifyRoutes()` pass or shared walker that returns separate `RouteData`.
@@ -807,11 +806,11 @@ Exit criteria:
 Goal: give method handlers live Fastify context and generic response helpers.
 
 Tracking:
-- Status: Planned
-- PR / Branch: TBD
-- Started: TBD
-- Completed: TBD
-- Notes: None yet.
+- Status: Complete
+- PR / Branch: local
+- Started: 2026-06-07
+- Completed: 2026-06-07
+- Notes: Method handlers receive live Fastify context, convenience aliases, render helpers, response helpers, form helpers, and schema-aware JSDoc types. `type-surface.test.js` covers schema-inferred body, params, querystring, and headers.
 
 Tasks:
 - Build `RouteContext` in the main Fastify handler.
@@ -831,11 +830,11 @@ Exit criteria:
 Goal: render dynamic pages directly in the Fastify process.
 
 Tracking:
-- Status: Planned
-- PR / Branch: TBD
-- Started: TBD
-- Completed: TBD
-- Notes: None yet.
+- Status: Complete
+- PR / Branch: local
+- Started: 2026-06-07
+- Completed: 2026-06-07
+- Notes: Dynamic GET rendering no longer uses the render worker; Fastify process restart is the route/module cache boundary.
 
 Tasks:
 - Remove the render worker from dynamic Fastify rendering.
@@ -853,11 +852,11 @@ Exit criteria:
 Goal: let method handlers render pages after validation errors or mutations.
 
 Tracking:
-- Status: Planned
-- PR / Branch: TBD
-- Started: TBD
-- Completed: TBD
-- Notes: None yet.
+- Status: Complete
+- PR / Branch: local
+- Started: 2026-06-07
+- Completed: 2026-06-07
+- Notes: Added `ctx.renderPage()`, `ctx.renderInner()`, and `ctx.renderPartial()` with state, status, and headers.
 
 Tasks:
 - Add `ctx.renderPage()` using initialized in-process page data.
@@ -878,11 +877,11 @@ Exit criteria:
 Goal: reduce duplicated data fetching between GET pages and action failure responses.
 
 Tracking:
-- Status: Planned
-- PR / Branch: TBD
-- Started: TBD
-- Completed: TBD
-- Notes: None yet.
+- Status: Complete
+- PR / Branch: local
+- Started: 2026-06-07
+- Completed: 2026-06-07
+- Notes: `load(ctx)` runs for GET, full-page renders, inner renders, and named partial renders.
 
 Tasks:
 - Support optional `load(ctx)` export from `page.route.js`.
@@ -900,11 +899,11 @@ Exit criteria:
 Goal: make schema validation and form bodies ergonomic without owning the whole form stack.
 
 Tracking:
-- Status: Planned
-- PR / Branch: TBD
-- Started: TBD
-- Completed: TBD
-- Notes: None yet.
+- Status: Complete
+- PR / Branch: local
+- Started: 2026-06-07
+- Completed: 2026-06-07
+- Notes: Added route `validationError(ctx, error)` support plus generic form error and field normalization helpers.
 
 Tasks:
 - Document `@fastify/formbody` integration.
@@ -920,22 +919,21 @@ Tasks:
 Exit criteria:
 - Routes can opt into HTML validation error responses while preserving Fastify's default behavior otherwise.
 
-### Phase 17 — Optional Flash Helpers
+### Phase 17 — App-Owned Flash Example
 
 Goal: support normal redirect-after-post workflows.
 
 Tracking:
-- Status: Planned
-- PR / Branch: TBD
-- Started: TBD
-- Completed: TBD
-- Notes: None yet.
+- Status: Complete
+- PR / Branch: local
+- Started: 2026-06-07
+- Completed: 2026-06-07
+- Notes: The supported boundary is app-owned flash storage built with Fastify plugins/decorators; README and tests include an `@fastify/cookie` implementation. No core `ctx.flash()` API is planned.
 
 Tasks:
-- Design cookie-plugin detection.
-- Add flash set/consume helpers only when compatible cookie support exists.
-- Document use through live request helpers or page loaders.
-- Add tests with a minimal cookie setup.
+- Document app-owned flash use through live request helpers and page loaders.
+- Add an example using `@fastify/cookie`.
+- Add tests with a minimal signed-cookie setup.
 
 Exit criteria:
 - A POST route can set a flash message and redirect; the next GET can render and consume it.
@@ -945,11 +943,11 @@ Exit criteria:
 Goal: separate production builds from server startup.
 
 Tracking:
-- Status: Planned
-- PR / Branch: TBD
-- Started: TBD
-- Completed: TBD
-- Notes: None yet.
+- Status: Complete
+- PR / Branch: local
+- Started: 2026-06-07
+- Completed: 2026-06-07
+- Notes: Added `buildDomstackFastify()` via open package subpath `@domstack/fastify/build.js` and `build: true | false | 'if-missing'` startup behavior.
 
 Tasks:
 - Extract startup build work into reusable build API.
@@ -969,7 +967,7 @@ Add docs/examples for:
 - Plain form create/edit/delete flow.
 - Authenticated page using Fastify decorators/hooks.
 - Validation failure re-rendering a form.
-- Redirect-after-post with optional flash.
+- Redirect-after-post with app-owned flash.
 - Partial/inner rendering with a generic progressive-enhancement client.
 - Optional htmx examples showing how a client framework consumes the generic HTTP/rendering primitives.
 - Production prebuild mode.
@@ -1206,7 +1204,7 @@ export default async function deleteBookmark (ctx) {
     return ctx.noContent()
   }
 
-  await ctx.flash('Bookmark deleted.')
+  ctx.request.server.flash.set(ctx.reply, 'Bookmark deleted.')
   return ctx.seeOther('/bookmarks/')
 }
 ```

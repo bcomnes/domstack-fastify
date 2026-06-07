@@ -7,7 +7,10 @@
     "emitDeclarationOnly": true
   },
   "exclude": [
+    "**/*.d.ts",
     "**/*.test.js",
+    "eslint.config.js",
+    "fixtures/**",
     "test/**",
     "node_modules",
     "coverage",

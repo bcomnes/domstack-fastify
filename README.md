@@ -44,8 +44,8 @@ On startup the plugin:
 2. Runs esbuild to bundle client JS/CSS into `dest`
 3. Copies static assets from `src` to `dest`
 4. Pre-renders `page.js`, `page.md`, and `page.html` files into `dest/` as static files
-5. Spawns a render worker (isolated ESM module cache) for page rendering
-6. Registers a `GET` route for each `page.route.js` file and loose markdown page
+5. Initializes domstack page data in the Fastify process
+6. Registers `GET` page routes and colocated method routes such as `post.route.js`
 
 ## Options
 
@@ -53,11 +53,18 @@ On startup the plugin:
 |---|---|---|---|
 | `src` | `string` | — | Path to the domstack source directory (**required**) |
 | `dest` | `string` | — | Output directory for client bundles and static assets (**required**) |
-| `watch` | `boolean` | `false` | Enable watch mode: rebuild on file changes, respawn render worker for ESM cache busting |
+| `watch` | `boolean` | `false` | Enable asset/static rebuild watching. Route module changes require Fastify process restart. |
+| `build` | `boolean \| 'if-missing'` | `true` | Build outputs at startup, skip startup builds, or build only when `dest` is empty/missing |
 | `prefix` | `string` | `''` | URL prefix for all page routes (e.g. `'/app'`). Static assets always serve from `/`. |
 | `ignore` | `string[]` | `[]` | Glob patterns to exclude during page discovery |
 | `buildDrafts` | `boolean` | `false` | Include draft pages (`.draft.{js,ts,md,html}`) |
 | `target` | `string[]` | esbuild default | esbuild target environments (e.g. `['es2020']`) |
+| `routeParams` | `boolean` | `true` | Map `_id` to `:id` and `__country-__language` to `:country-:language` |
+| `dirNameRoutePrefix` | `boolean \| function` | `true` | Autoload-compatible directory route prefix handling |
+| `autoHooks` | `boolean` | `false` | Enable scoped `autohooks.js` files for domstack routes |
+| `cascadeHooks` | `boolean` | `false` | Cascade parent autohooks into child route paths |
+| `overwriteHooks` | `boolean` | `false` | Reset cascaded hooks when a nested autohook is found |
+| `autoHooksPattern` | `RegExp` | autoload default | Customize which files count as autohooks |
 
 ## Pages
 
@@ -66,7 +73,8 @@ On startup the plugin:
 | Filename | Behavior |
 |---|---|
 | `page.js` / `page.ts` | **Static** — pre-rendered at startup, written to `dest/`, served as a static file |
-| `page.route.js` / `page.route.ts` | **Dynamic** — registered as a Fastify `GET` route, rendered per-request with `request`/`reply` context |
+| `page.route.js` / `get.route.js` | **Dynamic** — registered as a Fastify `GET` route, rendered per-request with `request`/`reply` context |
+| `post.route.js`, `put.route.js`, `patch.route.js`, `delete.route.js`, `head.route.js`, `options.route.js` | **Method route** — registered as a colocated Fastify action route |
 | `page.md`, `page.html`, `README.md` | **Static** — always pre-rendered as static files |
 
 ### Dynamic pages (`page.route.js`)
@@ -81,6 +89,20 @@ export default async function ({ vars, request }) {
   const user = request.user  // set by a Fastify hook
   const bookmarks = await fetchBookmarks(user.id)
   return `<ul>${bookmarks.map(b => `<li><a href="${b.url}">${b.title}</a></li>`).join('')}</ul>`
+}
+```
+
+Pages can also export an optional `load(ctx)` function. It runs before the default page function for `GET` requests and before action render helpers such as `ctx.renderPage()`.
+
+```js
+export async function load ({ request }) {
+  return {
+    bookmarks: await request.server.bookmarks.list()
+  }
+}
+
+export default function ({ data, state }) {
+  return `<h1>Bookmarks</h1><p>${state.message ?? ''}</p><p>${data.bookmarks.length}</p>`
 }
 ```
 
@@ -127,13 +149,204 @@ src/blog/intro.md     → GET /blog/intro
 | Page file | Behavior |
 |---|---|
 | `page.route.js` (root) | `GET /` |
+| `get.route.js` (root) | `GET /` |
 | `bookmarks/page.route.js` | `GET /bookmarks` |
+| `bookmarks/post.route.js` | `POST /bookmarks` |
+| `bookmarks/_id/patch.route.js` | `PATCH /bookmarks/:id` |
 | `blog/_id/page.route.js` | `GET /blog/:id` |
+| `geo/__country-__language/page.route.js` | `GET /geo/:country-:language` |
 | `about/page.js` | Static file: `dest/about/index.html` |
 | `notes.md` (loose) | `GET /notes` |
 | `blog/intro.md` (loose) | `GET /blog/intro` |
 
-Segments starting with `_` become Fastify route params (`:paramName`). The resulting `params` are available on `request.params` in the page function.
+Segments starting with `_` become Fastify route params (`:paramName`). Mixed params use autoload's double-underscore convention. The resulting `params` are available on `request.params` in page functions and `ctx.params` in method routes.
+
+If both `page.route.js` and `get.route.js` exist in the same directory, startup fails with a duplicate page-route error.
+
+## Method Routes
+
+Method route files colocate form actions and mutations with the page they support. The default export receives a route context with live Fastify objects, aliases for `params`, `query`, and `body`, page metadata, render helpers, and response helpers.
+
+```js
+// src/bookmarks/post.route.js
+export const schema = {
+  body: {
+    type: 'object',
+    required: ['title'],
+    additionalProperties: false,
+    properties: {
+      title: { type: 'string', minLength: 1 },
+    },
+  },
+}
+
+export default async function createBookmark (ctx) {
+  const result = await ctx.request.server.bookmarks.create(ctx.body)
+
+  if (!result.ok) {
+    return ctx.renderPage({
+      page: './page.route.js',
+      statusCode: 400,
+      state: { errors: result.errors, values: ctx.body },
+    })
+  }
+
+  return ctx.seeOther('/bookmarks')
+}
+```
+
+Response helpers include `ctx.redirect()`, `ctx.seeOther()`, `ctx.noContent()`, `ctx.html()`, and `ctx.json()`. Returning a string or `fragtml` result sends HTML. Returning a plain object sends JSON through Fastify.
+
+### JSDoc Types
+
+Route modules can use the exported JSDoc-friendly types. Schema-aware helpers infer `ctx.body`, `ctx.params`, `ctx.query`, and `ctx.headers` from standard Fastify JSON Schema when the schema is typed as a const value.
+
+```js
+/**
+ * @import { MethodRouteFunctionForSchema } from '@domstack/fastify'
+ */
+
+export const schema = {
+  body: /** @type {const} */ ({
+    type: 'object',
+    required: ['title'],
+    additionalProperties: false,
+    properties: {
+      title: { type: 'string', minLength: 1 },
+    },
+  }),
+}
+
+/** @type {MethodRouteFunctionForSchema<typeof schema>} */
+export default async function createBookmark (ctx) {
+  const title = ctx.body.title
+  return ctx.json({ title })
+}
+```
+
+This uses `json-schema-to-ts` type inference and expects normal strict TypeScript/JSDoc checking.
+
+### Forms and Validation
+
+Body parsing is caller-owned. Register the parser you need before registering domstack routes:
+
+```js
+import fastifyFormbody from '@fastify/formbody'
+
+await fastify.register(fastifyFormbody)
+await fastify.register(domstackFastify, { src: 'src', dest: 'public' })
+```
+
+Fastify schema validation remains standard. To render HTML for validation failures, export `validationError(ctx, error)` from the route module:
+
+```js
+export function validationError (ctx, error) {
+  return ctx.renderPage({
+    page: './page.route.js',
+    statusCode: 400,
+    state: {
+      errors: ctx.formErrors(error),
+      values: ctx.body,
+    },
+  })
+}
+```
+
+Form helpers are available on the route context and as named exports: `formErrors`, `fieldError`, `stringField`, `booleanField`, and `arrayField`.
+
+### App-Owned Flash With Cookies
+
+Domstack does not own flash-message storage, but it supports the normal flow through live Fastify `request`/`reply`, redirects, and page loaders. One app-owned option is a signed cookie using `@fastify/cookie`:
+
+```js
+import cookie from '@fastify/cookie'
+import domstackFastify from '@domstack/fastify'
+
+const flashCookieName = 'domstack_flash'
+const flashCookieOptions = {
+  path: '/',
+  httpOnly: true,
+  sameSite: 'lax',
+  signed: true,
+}
+
+await fastify.register(cookie, {
+  secret: process.env.COOKIE_SECRET,
+})
+
+fastify.decorate('flash', {
+  set (reply, message) {
+    reply.setCookie(flashCookieName, JSON.stringify([message]), flashCookieOptions)
+  },
+
+  consume (request, reply) {
+    const signedValue = request.cookies?.[flashCookieName]
+    if (!signedValue) return []
+
+    reply.clearCookie(flashCookieName, { path: '/' })
+    const unsigned = request.unsignCookie(signedValue)
+    if (!unsigned.valid || !unsigned.value) return []
+
+    try {
+      const messages = JSON.parse(unsigned.value)
+      return Array.isArray(messages) ? messages.map(String) : []
+    } catch {
+      return []
+    }
+  },
+})
+
+await fastify.register(domstackFastify, {
+  src: 'src',
+  dest: 'public',
+})
+```
+
+A POST route can set the flash and redirect:
+
+```js
+// src/bookmarks/post.route.js
+export default async function createBookmark (ctx) {
+  await ctx.request.server.bookmarks.create(ctx.body)
+  ctx.request.server.flash.set(ctx.reply, 'Bookmark saved.')
+  return ctx.seeOther('/bookmarks')
+}
+```
+
+The next GET consumes and clears it from a loader:
+
+```js
+// src/bookmarks/page.route.js
+export async function load ({ request, reply }) {
+  return {
+    flash: request.server.flash.consume(request, reply),
+  }
+}
+
+export default function ({ data }) {
+  return `<p>${data.flash.join(' ')}</p>`
+}
+```
+
+### Partials
+
+Pages can export named partial functions. Method routes can render them without any client-framework-specific API:
+
+```js
+// src/bookmarks/page.route.js
+export const partials = {
+  form: ({ state }) => `<form><p>${state.errors?.title ?? ''}</p></form>`,
+}
+
+// src/bookmarks/post.route.js
+export default async function postBookmark (ctx) {
+  return ctx.renderPartial('form', {
+    page: './page.route.js',
+    statusCode: 422,
+    state: { errors: { title: 'Required' }, values: ctx.body },
+  })
+}
+```
 
 ## Variable cascade
 
@@ -212,6 +425,39 @@ Everything else in `RouteShorthandOptions` is available: `schema`, `config`, `co
 
 > **Note:** `routeOptions` is read at startup during route registration. Changes to it require a server restart (same as `schema`).
 
+## Scoped Autohooks
+
+Domstack routes can use autoload-compatible scoped hook files when `autoHooks: true` is set:
+
+```text
+src/
+  autohooks.js
+  bookmarks/
+    autohooks.js
+    page.route.js
+    post.route.js
+```
+
+Each autohook module default-exports a Fastify plugin function. With `cascadeHooks: true`, parent hooks apply to child route paths. With `overwriteHooks: true`, a nested hook file replaces the inherited cascade from that point down.
+
+Ignored subtrees are not scanned for pages, method routes, assets, templates, or hook files, so `ignore` can be used as the boundary between domstack-owned route trees and `@fastify/autoload`-owned route trees.
+
+## Rendering Defaults
+
+The bundled default root layout uses [`fragtml`](https://www.npmjs.com/package/fragtml) for server-side HTML rendering. String-returning pages are inserted as trusted page HTML by the layout, so existing pages that return HTML strings still render as markup.
+
+The package no longer configures Preact as the default JSX runtime for esbuild. Client `.jsx` and `.tsx` bundles still work, but apps that use React, Preact, or another JSX runtime should configure that runtime in `esbuild.settings.js`:
+
+```js
+export default function esbuildSettings (options) {
+  return {
+    ...options,
+    jsx: 'automatic',
+    jsxImportSource: 'preact',
+  }
+}
+```
+
 ## Layouts
 
 Layouts work the same as in `@domstack/static`. The default layout is the built-in `root` layout. Custom layouts live anywhere in `src` and are named `*.layout.{js,ts}`.
@@ -260,6 +506,29 @@ The template function receives `{ vars, pages, template }` and can return:
 
 Template output is written to `dest/` at startup, then served as static files by `@fastify/static`. In watch mode, templates are re-run whenever the template file or any page/global data file changes.
 
+## Build API
+
+For production builds that should not run during server startup, use the build subpath:
+
+```js
+import { buildDomstackFastify } from '@domstack/fastify/build.js'
+
+await buildDomstackFastify({
+  src: 'src',
+  dest: 'public',
+})
+```
+
+Then start the server with startup builds disabled:
+
+```js
+await fastify.register(domstackFastify, {
+  src: 'src',
+  dest: 'public',
+  build: false,
+})
+```
+
 ## Global files
 
 | File | Description |
@@ -287,12 +556,12 @@ Watch mode uses [chokidar](https://github.com/paulmillr/chokidar) to detect chan
 
 | Change | Action |
 |---|---|
-| `global.vars.*`, `esbuild.settings.*` | Full rebuild (re-identify pages, restart esbuild, respawn render worker, re-render static pages, rebuild templates) |
-| `global.data.*`, page files, layout files | Page rebuild (respawn render worker + re-render static pages + rebuild templates) |
-| `*.template.*` files | Template/static rebuild (re-render static pages + rebuild templates, no render worker respawn) |
+| `global.vars.*`, `esbuild.settings.*` | Full asset/static rebuild |
+| `global.data.*`, page files, layout files | Page/static rebuild |
+| `*.template.*` files | Template/static rebuild |
 | Client bundles, stylesheets | esbuild handles rebundling automatically |
 
-Rendering uses a [worker thread](https://nodejs.org/api/worker_threads.html) with an isolated ESM module cache. When a page file changes, the worker is terminated and a fresh one is spawned — so your updated modules are always re-imported without restarting the Fastify process.
+Dynamic page modules, method route modules, schemas, loaders, route options, and autohooks are loaded in the Fastify process. Use Fastify's normal restart workflow, such as `fastify start -w`, as the ESM cache boundary during development.
 
 ## License
 

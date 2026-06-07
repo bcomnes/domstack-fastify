@@ -23,6 +23,11 @@ jobs:
         node-version: ${{ matrix.node }}
     - run: npm i
     - run: npm test --color=always
+    - name: Coveralls
+      uses: coverallsapp/github-action@v2
+      with:
+        github-token: ${{ secrets.GITHUB_TOKEN }}
+        files: lcov.info
 
   automerge:
     needs: test

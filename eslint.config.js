@@ -1,7 +1,10 @@
 import neostandard, { resolveIgnoresFromGitignore } from 'neostandard'
 
-export default neostandard({
+/** @type {any[]} */
+const config = neostandard({
   ignores: [
     ...resolveIgnoresFromGitignore(),
   ],
 })
+
+export default config
