@@ -489,6 +489,71 @@ export default async function createBookmark (ctx) {
   }
 })
 
+test('full page layout receives data resolved by page load', async () => {
+  const root = join(__dirname, 'fixtures/layout-load-data')
+  const src = join(root, 'src')
+  const dest = join(root, 'public')
+  await rm(root, { recursive: true, force: true })
+  await mkdir(src, { recursive: true })
+
+  await writeFile(join(src, 'root.layout.js'), `
+import html, { raw } from 'fragtml'
+
+export default function ({ children, data, state }) {
+  return html\`<!DOCTYPE html><html><head><title>\${data.context.title}</title></head><body><main>\${typeof children === 'string' ? raw(children) : children}</main><p>layout:\${data.context.title}</p><p>status:\${state.status ?? 'get'}</p></body></html>\`
+}
+`)
+
+  await writeFile(join(src, 'page.route.js'), `
+export const vars = { title: 'Load Data' }
+
+export async function load ({ state }) {
+  return {
+    context: {
+      title: state.title ?? 'Loaded Title',
+    },
+  }
+}
+
+export default function ({ data }) {
+  return \`<h1>\${data.context.title}</h1>\`
+}
+`)
+
+  await writeFile(join(src, 'post.route.js'), `
+export default function (ctx) {
+  return ctx.renderPage({
+    state: {
+      title: 'Posted Title',
+      status: 'posted',
+    },
+  })
+}
+`)
+
+  const fastify = Fastify({ logger: false })
+  await fastify.register(domstackFastify, { src, dest })
+  await fastify.ready()
+  try {
+    const get = await fastify.inject({ method: 'GET', url: '/' })
+    assert.strictEqual(get.statusCode, 200)
+    assert.match(get.body, /<title>Loaded Title<\/title>/)
+    assert.match(get.body, /<h1>Loaded Title<\/h1>/)
+    assert.match(get.body, /layout:Loaded Title/)
+    assert.match(get.body, /status:get/)
+
+    const post = await fastify.inject({ method: 'POST', url: '/' })
+    assert.strictEqual(post.statusCode, 200)
+    assert.match(post.body, /<title>Posted Title<\/title>/)
+    assert.match(post.body, /<h1>Posted Title<\/h1>/)
+    assert.match(post.body, /layout:Posted Title/)
+    assert.match(post.body, /status:posted/)
+  } finally {
+    await fastify.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test('response helpers, plain object JSON, and direct reply usage are normalized', async () => {
   const root = join(__dirname, 'fixtures/response-helpers')
   const src = join(root, 'src')
@@ -925,6 +990,65 @@ export default function esbuildSettings (options) {
     const bundle = await readFile(join(dest, String(clientBundle)), 'utf-8')
     assert.match(bundle, /function h\(type, props\)/)
     assert.match(bundle, /__domstackJsxType/)
+  } finally {
+    await fastify.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('page.route.js respects direct reply sends', async () => {
+  const root = join(__dirname, 'fixtures/page-direct-reply')
+  const src = join(root, 'src')
+  const dest = join(root, 'public')
+  await rm(root, { recursive: true, force: true })
+  await mkdir(src, { recursive: true })
+  await writeFile(join(src, 'page.route.js'), `
+export const vars = { title: 'Redirect' }
+export default function ({ reply }) {
+  reply.redirect('/login')
+  return ''
+}
+`)
+
+  const fastify = Fastify({ logger: false })
+  try {
+    await fastify.register(domstackFastify, { src, dest })
+    await fastify.ready()
+
+    const res = await fastify.inject('/')
+    assert.strictEqual(res.statusCode, 302)
+    assert.strictEqual(res.headers.location, '/login')
+  } finally {
+    await fastify.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('page.route.js respects direct reply sends from load', async () => {
+  const root = join(__dirname, 'fixtures/load-direct-reply')
+  const src = join(root, 'src')
+  const dest = join(root, 'public')
+  await rm(root, { recursive: true, force: true })
+  await mkdir(src, { recursive: true })
+  await writeFile(join(src, 'page.route.js'), `
+export const vars = { title: 'Load Redirect' }
+export function load ({ reply }) {
+  reply.redirect('/login')
+}
+export default function () {
+  return '<p>should not render</p>'
+}
+`)
+
+  const fastify = Fastify({ logger: false })
+  try {
+    await fastify.register(domstackFastify, { src, dest })
+    await fastify.ready()
+
+    const res = await fastify.inject('/')
+    assert.strictEqual(res.statusCode, 302)
+    assert.strictEqual(res.headers.location, '/login')
+    assert.strictEqual(res.body, '')
   } finally {
     await fastify.close()
     await rm(root, { recursive: true, force: true })

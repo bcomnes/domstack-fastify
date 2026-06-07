@@ -362,7 +362,11 @@ A **function** that receives the currently-built route options and returns the m
 ```js
 // src/admin/page.route.js
 
-/** @param {import('fastify').RouteShorthandOptions} options */
+/**
+ * @import { RouteShorthandOptions } from 'fastify'
+ */
+
+/** @param {RouteShorthandOptions} options */
 export function routeOptions(options) {
   return {
     ...options,
@@ -439,7 +443,9 @@ This replaces the current `if (routeSchema) / else` branch with a single unified
 Exported `RouteOptionsHook` from `index.d.ts` using `RouteShorthandOptions` (the correct Fastify type for route options passed to `fastify.get()`):
 
 ```ts
-export type RouteOptionsHook = (options: import("fastify").RouteShorthandOptions) => import("fastify").RouteShorthandOptions | Promise<import("fastify").RouteShorthandOptions>
+import type { RouteShorthandOptions } from 'fastify'
+
+export type RouteOptionsHook = (options: RouteShorthandOptions) => RouteShorthandOptions | Promise<RouteShorthandOptions>
 ```
 
 **4. Watch mode — no changes needed** ✅ DONE (no changes required)

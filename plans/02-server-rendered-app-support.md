@@ -12,6 +12,7 @@ This is intentionally **not** an htmx integration. The plugin should not know ab
 - Do not emit or interpret `HX-*` headers.
 - Do not prescribe client-side navigation behavior.
 - Do not reintroduce a client-framework requirement.
+- Do not integrate with or require `fastify-fragtml`. Apps can register it independently for non-domstack routes, but domstack routes should use the domstack rendering pipeline directly.
 - Do not make every domstack page dynamic. `page.js`, `page.md`, and `page.html` should remain static by default.
 - Do not implement in-process route/page hot reloading. In development, use Fastify's process restart workflow, such as `fastify start -w`, as the cache boundary.
 
@@ -404,7 +405,9 @@ Add documentation and tests for:
 `@domstack/fastify` should not install or detect body parser plugins. Apps must register the parser they need at the correct Fastify encapsulation scope before domstack routes are registered:
 
 ```js
-await fastify.register(import('@fastify/formbody'))
+import fastifyFormbody from '@fastify/formbody'
+
+await fastify.register(fastifyFormbody)
 
 await fastify.register(domstackFastify, {
   src: 'routes',
@@ -603,6 +606,8 @@ Fastify-specific differences:
 ## Fragtml Alignment
 
 `@domstack/fastify` should align with the upstream `@domstack/static` v12 direction from <https://github.com/bcomnes/domstack/pull/260>: server-side default HTML rendering uses `fragtml`, while browser JSX runtimes such as Preact or React are caller-owned and opt-in.
+
+This is direct `fragtml` library alignment, not a `fastify-fragtml` view-plugin integration. The Fastify view layer does not add caching or performance behavior that domstack's rendering pipeline needs, so no `fastify-fragtml` dependency or adapter is planned.
 
 Initial requirements:
 - Convert the bundled default root layout from `htm/preact` and `preact-render-to-string` to `fragtml`.

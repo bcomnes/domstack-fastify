@@ -1,6 +1,10 @@
+/**
+ * @import { RouteShorthandOptions } from 'fastify'
+ */
+
 export const vars = { title: 'Config Page' }
 
-/** @param {import('fastify').RouteShorthandOptions} options */
+/** @param {RouteShorthandOptions} options */
 export function routeOptions (options) {
   return {
     ...options,

@@ -383,7 +383,11 @@ export default async function ({ vars, request }) {
 ```js
 // src/admin/page.route.js
 
-/** @param {import('@domstack/fastify').RouteOptionsHook} options */
+/**
+ * @import { RouteOptionsHook } from '@domstack/fastify'
+ */
+
+/** @param {RouteOptionsHook} options */
 export function routeOptions (options) {
   return {
     ...options,

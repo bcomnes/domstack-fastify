@@ -12,7 +12,7 @@
  * @import { FromSchema, JSONSchema } from 'json-schema-to-ts'
  * @import { PageData } from './lib/build-pages/page-data.js'
  * @import { PageInfo, SiteData } from './lib/identify-pages.js'
- * @import { RouteHookInfo } from './lib/identify-routes.js'
+ * @import { RouteHookInfo, RouteInfo as IdentifiedRouteInfo } from './lib/identify-routes.js'
  * @import { HtmlResult } from 'fragtml/types.js'
  */
 
@@ -54,8 +54,8 @@ import { initPages, buildTemplates, buildStaticPages } from './lib/build-pages/i
 const responseResultSymbol = Symbol.for('@domstack/fastify.responseResult')
 
 /**
- * @typedef {import('./lib/identify-routes.js').RouteMethod} RouteMethod
- * @typedef {import('./lib/identify-routes.js').RouteInfo} RouteInfo
+ * @typedef {IdentifiedRouteInfo} RouteInfo
+ * @typedef {IdentifiedRouteInfo['method']} RouteMethod
  */
 
 /**
@@ -972,6 +972,7 @@ const domstackFastifyPlugin = async function domstackFastifyPlugin (fastify, opt
       const pageData = pageDataByFilepath(pages, route.filepath)
       if (!pageData) throw new Error(`Unable to find initialized page for ${route.relname}`)
       const body = await pageData.renderFullPage({ pages, request, reply, state: {} })
+      if (reply.sent) return
       reply.type('text/html').send(body)
     }
 
