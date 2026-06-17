@@ -50,7 +50,7 @@
     "@types/node": "^25.0.0",
     "@voxpelli/tsconfig": "^16.1.0",
     "auto-changelog": "^2.0.0",
-    "c8": "^10.0.0",
+    "c8": "^11.0.0",
     "fastify": "^5.0.0",
     "gh-release": "^7.0.0",
     "json-schema-to-ts": "^3.1.1",
